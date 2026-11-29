@@ -79,11 +79,42 @@ now live on Hugging Face, and no DeepCell token is involved any more.
    files are not downloadable anonymously.
 3. Create a read token at **https://huggingface.co/settings/tokens**.
 
-**Treat that token like a password.** Put it in the shell for the one download
-below and nothing more — never in a script, a commit, a job file, or a chat
-window. If you want it to persist, keep it in a file only you can read
-(`chmod 600`) and source that file; do not `echo` it. A read token cannot change
-anything in your account, but it identifies you.
+**Treat that token like a password** — never in a script, a commit, a job file,
+or a chat window. A read token cannot change anything in your account, but it
+identifies you.
+
+Store it in a file only you can read. Run this, then **paste the token, press
+Return, and press `Ctrl`+`D`**:
+
+```bash
+mkdir -p ~/.config && (umask 177; cat > ~/.config/hf_token)
+```
+
+`umask 177` makes the file readable only by you from the moment it is created,
+so there is no `chmod` step and no moment when the file is world-readable. The
+token does **not** go into your shell history this way, but it *is* visible on
+screen while you paste it — run `clear` afterwards if anyone can see your
+terminal.
+
+On your own Mac, if the token is still on the clipboard from the Hugging Face
+page, this avoids showing it at all:
+
+```bash
+mkdir -p ~/.config && (umask 177; pbpaste | tr -d '[:space:]' > ~/.config/hf_token)
+```
+
+Check it without revealing it:
+
+```bash
+ls -l ~/.config/hf_token
+```
+
+The mode should read `-rw-------` and the size should be roughly 40 bytes. Then
+load it into this shell for the download below:
+
+```bash
+export HF_TOKEN=$(cat ~/.config/hf_token)
+```
 
 The weights are for **non-commercial academic use** (a modified Apache 2
 licence). That is the Van Valen lab's condition, not ours.
