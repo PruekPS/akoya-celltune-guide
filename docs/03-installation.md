@@ -79,6 +79,12 @@ now live on Hugging Face, and no DeepCell token is involved any more.
    files are not downloadable anonymously.
 3. Create a read token at **https://huggingface.co/settings/tokens**.
 
+**Treat that token like a password.** Put it in the shell for the one download
+below and nothing more — never in a script, a commit, a job file, or a chat
+window. If you want it to persist, keep it in a file only you can read
+(`chmod 600`) and source that file; do not `echo` it. A read token cannot change
+anything in your account, but it identifies you.
+
 The weights are for **non-commercial academic use** (a modified Apache 2
 licence). That is the Van Valen lab's condition, not ours.
 
