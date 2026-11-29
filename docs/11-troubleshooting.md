@@ -102,16 +102,40 @@ ls results/<your-sample-id>/
 
 ---
 
-## `DEEPCELL_ACCESS_TOKEN is not set`
+## `~/.deepcell/models/cellsam_v1.2 is missing`
 
-The token file is missing, empty, or misspelled. Check the length:
+CellSAM's weights are not on this machine. Check:
 
 ```bash
-source ~/.config/deepcell_token && echo "${#DEEPCELL_ACCESS_TOKEN} characters"
+ls ~/.deepcell/models/cellsam_v1.2/
 ```
 
-`0` or an error means re-do page 3, step 3. Make sure it is one line beginning
-`export DEEPCELL_ACCESS_TOKEN=`.
+If that directory is absent or has no `cellsam_general.pt` in it, re-do page 3,
+step 3. The directory name has to be exactly `cellsam_v1.2` — that is what
+CellSAM looks for.
+
+If the download produced a small file, you probably saved an error page rather
+than the archive. Confirm the md5 is `f41e6899c49fc8ce12f77a8d25594604` before
+unpacking.
+
+---
+
+## `HTTP Error 405` or a `users.deepcell.org` error from inside CellSAM
+
+You are running **older code or older instructions**. CellSAM used to download
+its own weights from `users.deepcell.org` with a `DEEPCELL_ACCESS_TOKEN`; that
+portal was removed in October 2026 and the address now rejects the request with
+`405 Method Not Allowed`. No token can fix this.
+
+Put the weights in place by hand instead (page 3, step 3). After that CellSAM
+never contacts the network, so the dead address stops mattering.
+
+If you still have `~/.config/deepcell_token` from the old instructions, it is
+now unused and can be deleted:
+
+```bash
+rm ~/.config/deepcell_token
+```
 
 ---
 

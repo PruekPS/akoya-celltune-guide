@@ -9,7 +9,6 @@ Output layout (one folder per sample, one sub-folder per stage):
     <out>/_batch/...            cross-sample outputs (e.g. display ranges)
 """
 import argparse
-import os
 import json
 import pathlib
 import sys
@@ -73,18 +72,57 @@ def _json_default(o):
     raise TypeError(type(o))
 
 
-def deepcell_token():
-    """Return DEEPCELL_ACCESS_TOKEN with surrounding whitespace removed, or ''.
+DEEPCELL_CACHE = pathlib.Path.home() / ".deepcell" / "models"
 
-    A token pasted into a file with a line break inside the quotes produces an
-    invalid HTTP header, and the library's error message then quotes the token
-    value back - printing a secret into a log. Stripping here removes both the
-    failure and that exposure. The value is never printed by this code.
+# Which cached weights each DeepCell-hosted method needs, and how to put them
+# there when they are missing.
+#
+# Until 10-2026 these downloaded themselves on first use from users.deepcell.org
+# with a DEEPCELL_ACCESS_TOKEN. That portal has been REMOVED: the site now says
+# so itself, and the endpoint the libraries post to, /api/getData/, answers 405
+# Method Not Allowed (checked 2026-11-28). The weights moved to
+# https://huggingface.co/vanvalenlab. Every DeepCell package still ships the
+# dead URL, so a missing-weights run no longer stops with an auth error - it
+# stops with a confusing 405 from inside the library.
+#
+# cellSAM only touches the network when ~/.deepcell/models/cellsam_v1.2 is
+# absent, so a machine whose cache is already populated is completely
+# unaffected. Hence this asks about the weights rather than about a token: a
+# token now proves nothing, and requiring one would skip a run that would have
+# worked perfectly well from cache.
+_DEEPCELL_WEIGHTS = {
+    "cellsam": (
+        "cellsam_v1.2/cellsam_general.pt",
+        "Download cellsam-models_v1.2.tar.gz from "
+        "https://huggingface.co/vanvalenlab/cellsam - a free account, and the licence "
+        "on the model page has to be accepted (it is granted automatically) - then "
+        "extract it into ~/.deepcell/models/ so that ~/.deepcell/models/cellsam_v1.2/ "
+        "exists. The archive is 1.8 GB and unpacks to exactly that one directory.",
+    ),
+    "mesmer": (
+        "MultiplexSegmentation",
+        "deepcell-tf cannot fetch these any more: it asks the removed portal for "
+        "models/MultiplexSegmentation-9.tar.gz and has no Hugging Face route. Copy an "
+        "existing ~/.deepcell/models/MultiplexSegmentation/ from a machine that has "
+        "one, or move to the newer torch-mesmer package "
+        "(https://huggingface.co/vanvalenlab/torch-mesmer), which this pipeline does "
+        "not use yet.",
+    ),
+}
+
+
+def deepcell_weights(model):
+    """Return (path, None) if `model`'s weights are cached, else (None, why not).
+
+    `model` is "cellsam" or "mesmer". The message names the exact path that is
+    missing and how to populate it. See _DEEPCELL_WEIGHTS above for why this
+    checks the cache instead of DEEPCELL_ACCESS_TOKEN, which is now defunct.
     """
-    token = os.environ.get("DEEPCELL_ACCESS_TOKEN", "").strip()
-    if token:
-        os.environ["DEEPCELL_ACCESS_TOKEN"] = token
-    return token
+    rel, how = _DEEPCELL_WEIGHTS[model]
+    path = DEEPCELL_CACHE / rel
+    if path.exists():
+        return path, None
+    return None, f"{path} is missing. {how}"
 
 
 def require_stage(out, sample_id, stage, filename):

@@ -59,45 +59,76 @@ python -c "import torch, tifffile, stardist; print('ok', torch.__version__)"
 
 ---
 
-## Step 3 — the DeepCell token
+## Step 3 — the CellSAM weights
 
-CellSAM downloads its trained weights from `users.deepcell.org`, which needs a
-free token.
+CellSAM does not ship its trained weights; you have to put them on disk once.
 
-1. Go to **https://users.deepcell.org** and register.
-2. Copy your access token.
-3. Store it in a file only you can read:
+**This step changed in October 2026.** Older instructions (including earlier
+versions of this guide) told you to register at `users.deepcell.org` and set a
+`DEEPCELL_ACCESS_TOKEN`. **That portal has been removed.** The site now says so
+itself, and the address the software still tries to download from answers
+`405 Method Not Allowed`. If you follow those older instructions you will get a
+confusing HTTP error from inside the library, not a helpful message. The weights
+now live on Hugging Face, and no DeepCell token is involved any more.
 
-```bash
-mkdir -p ~/.config
-nano ~/.config/deepcell_token
-```
+### 3a — get access on Hugging Face
 
-Put exactly one line in the file:
+1. Make a free account at **https://huggingface.co** if you do not have one.
+2. Open **https://huggingface.co/vanvalenlab/cellsam** and accept the licence on
+   the page. Access is granted automatically, but you do have to click it — the
+   files are not downloadable anonymously.
+3. Create a read token at **https://huggingface.co/settings/tokens**.
 
-```
-export DEEPCELL_ACCESS_TOKEN=paste-your-token-here
-```
+The weights are for **non-commercial academic use** (a modified Apache 2
+licence). That is the Van Valen lab's condition, not ours.
 
-Save (`Ctrl`+`O`, Return) and exit (`Ctrl`+`X`). Then lock it down:
+### 3b — download and unpack
 
-```bash
-chmod 600 ~/.config/deepcell_token
-```
-
-**Two rules about the token.** It must be on **one line with no line break
-inside the quotes** — a trailing newline makes an invalid HTTP header, and the
-error message can print your token into a log file. And never paste it into a
-script, a commit, or a chat window. The pipeline reads it from this file and
-only ever prints its length.
-
-Check it loads (this prints the length, not the token):
+The archive is **1.8 GB**, so do this on a login node or your laptop, not inside
+a batch job, and expect a few minutes.
 
 ```bash
-source ~/.config/deepcell_token && echo "token is ${#DEEPCELL_ACCESS_TOKEN} characters"
+mkdir -p ~/.deepcell/models
 ```
 
-A number around 40 means good. `0` means the file is empty or misspelled.
+Then, with your Hugging Face token in `HF_TOKEN`:
+
+```bash
+curl -L -H "Authorization: Bearer $HF_TOKEN" -o ~/.deepcell/models/cellsam-models_v1.2.tar.gz https://huggingface.co/vanvalenlab/cellsam/resolve/main/cellsam-models_v1.2.tar.gz
+```
+
+Check you got the real file before unpacking it:
+
+```bash
+md5sum ~/.deepcell/models/cellsam-models_v1.2.tar.gz
+```
+
+It must print **`f41e6899c49fc8ce12f77a8d25594604`**. Anything else means the
+download was truncated or you saved an HTML error page instead — delete it and
+try again. (On macOS the command is `md5 -q` instead of `md5sum`.)
+
+Now unpack it in place:
+
+```bash
+tar -xzf ~/.deepcell/models/cellsam-models_v1.2.tar.gz -C ~/.deepcell/models/
+```
+
+### 3c — check it
+
+```bash
+ls ~/.deepcell/models/cellsam_v1.2/
+```
+
+You should see `cellsam_general.pt` (about 1.1 GB) among a handful of files.
+That exact directory name is what CellSAM looks for, so do not rename it.
+
+Once it exists, **CellSAM never touches the network again** — it loads straight
+from this directory. That is also why a machine set up before October 2026 kept
+working after the portal went away.
+
+If you prefer the Python route, `pip install huggingface_hub` and then
+`huggingface-cli download vanvalenlab/cellsam cellsam-models_v1.2.tar.gz --local-dir ~/.deepcell/models`
+fetches the same file; you still have to `tar -xzf` it yourself.
 
 ---
 

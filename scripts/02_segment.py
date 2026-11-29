@@ -12,9 +12,10 @@ Methods (choose with --methods; default "cellsam,expansion"):
                method: a segmentation foundation model that finds cells directly from
                the image rather than growing them from nuclei. Input is (blank, nuclear,
                whole-cell), the format CellSAM documents for multiplexed images. Pure
-               PyTorch, so it runs on current GPUs; weights download from
-               users.deepcell.org, so DEEPCELL_ACCESS_TOKEN must be set. Practically
-               needs a GPU (SAM backbone). See envs/environment-cellsam.yml.
+               PyTorch, so it runs on current GPUs; the weights must already be in
+               ~/.deepcell/models/cellsam_v1.2 (users.deepcell.org was removed in
+               10-2026 - see runs.deepcell_weights). Practically needs a GPU (SAM
+               backbone). See envs/environment-cellsam.yml.
                With --cellsam-merge-nested: also folds predicted cells that are mostly
                swallowed by a dilated neighbour into it (CellSAM sometimes returns two
                overlapping labels for one true cell). Ported from a hand-tuned fix
@@ -368,8 +369,9 @@ def run_cellsam(handle, nuc_idx, nuc_range, mem, mask_w, f, px, path, args):
 
     Input per block is (H, W, 3) as (blank, nuclear, whole-cell), the format
     CellSAM documents for multiplexed images; the third channel is our membrane
-    composite. Weights download from users.deepcell.org, so DEEPCELL_ACCESS_TOKEN
-    must be set. Needs a GPU to be practical: the model is a SAM backbone.
+    composite. The weights must already be cached in ~/.deepcell/models/cellsam_v1.2;
+    they are no longer downloadable on demand (runs.deepcell_weights explains why).
+    Needs a GPU to be practical: the model is a SAM backbone.
     """
     import torch
     from cellSAM import get_model, segment_cellular_image
@@ -777,9 +779,9 @@ def segment_sample(row, args):
 
     # -- whole-cell methods --------------------------------------------------------------------------
     if "cellsam" in methods:
-        if not runs.deepcell_token():
-            skipped["cellsam"] = ("DEEPCELL_ACCESS_TOKEN is not set; CellSAM downloads its weights from "
-                                  "users.deepcell.org (register there and set the token yourself)")
+        weights, why = runs.deepcell_weights("cellsam")
+        if weights is None:
+            skipped["cellsam"] = why
         else:
             try:
                 t0 = time.time()
@@ -833,8 +835,9 @@ def segment_sample(row, args):
             timings["propagation"] = time.time() - t0
             label_sets.append((f"propagation (≤{args.max_grow_um} µm)", prop))
     if "mesmer" in methods:
-        if not runs.deepcell_token():
-            skipped["mesmer"] = "DEEPCELL_ACCESS_TOKEN is not set (register at users.deepcell.org and set it yourself)"
+        weights, why = runs.deepcell_weights("mesmer")
+        if weights is None:
+            skipped["mesmer"] = why
         else:
             try:
                 t0 = time.time()

@@ -35,7 +35,7 @@ through CellTune.
 |---|------|----------------|
 | 1 | [Getting on the cluster](docs/01-getting-started.md) | Accounts, logging in, two-factor, what a terminal prompt means |
 | 2 | [Finding your way around](docs/02-your-project-folder.md) | `cd`, `pwd`, `ls`, where files live, how to be sure you are in the right place |
-| 3 | [Installing the software](docs/03-installation.md) | Conda environment, the DeepCell token, one-time setup |
+| 3 | [Installing the software](docs/03-installation.md) | Conda environment, the CellSAM weights, one-time setup |
 | 4 | [Writing your samples.csv](docs/04-samples-csv.md) | The one file you must write yourself, column by column |
 | 5 | [Stages 00 and 01](docs/05-stage-00-01.md) | Reading the slide, image quality checks |
 | 6 | [Stage 02 → CellTune](docs/06-stage-02-celltune.md) | Segmentation, GPU vs CPU, the CellTune file |

@@ -59,10 +59,10 @@
 # Anything after the two positional arguments is passed straight to 02_segment.py,
 # so --resume, --cellsam-bbox-threshold and friends still work.
 #
-# Needs the akoya-cellsam environment and a DeepCell token in
-# ~/.config/deepcell_token (CellSAM fetches its weights from users.deepcell.org).
-# SLURM does not read ~/.bashrc, hence the explicit source. No `set -x`, no `env`:
-# the token must never reach a log.
+# Needs the akoya-cellsam environment and the CellSAM weights already cached in
+# ~/.deepcell/models/cellsam_v1.2 (they can no longer be downloaded on demand;
+# the check below says where to get them). No `set -x`, no `env`: nothing in the
+# environment should reach a log.
 #
 # Real account/QoS/paths belong in your untracked NOTES.local.md, not in this file.
 #SBATCH --job-name=akoya_02
@@ -82,15 +82,20 @@ shift 2 2>/dev/null || shift 1 2>/dev/null || true
 NOTE="${RUN_NOTE:-Stage 02 on HiPerGator $(date +%F)}"
 mkdir -p logs
 
-if [ -f "$HOME/.config/deepcell_token" ]; then
-  # shellcheck disable=SC1091
-  . "$HOME/.config/deepcell_token"
-fi
-if [ -z "${DEEPCELL_ACCESS_TOKEN:-}" ]; then
-  echo "DEEPCELL_ACCESS_TOKEN is not set; CellSAM cannot fetch its weights." >&2
+# CellSAM weights have to be in the cache already. The users.deepcell.org portal
+# that cellSAM downloads from was removed in 10-2026 and the weights now live on
+# huggingface.co/vanvalenlab, so there is nothing for a batch job to fall back
+# on. Fail here with an instruction rather than inside the library, which
+# reports the dead endpoint as a bare HTTP 405.
+CELLSAM_WEIGHTS="$HOME/.deepcell/models/cellsam_v1.2"
+if [ ! -d "$CELLSAM_WEIGHTS" ]; then
+  echo "$CELLSAM_WEIGHTS is missing; CellSAM cannot load its weights." >&2
+  echo "Download cellsam-models_v1.2.tar.gz from https://huggingface.co/vanvalenlab/cellsam" >&2
+  echo "(free account, accept the licence on the page) and extract it into" >&2
+  echo "\$HOME/.deepcell/models/ before submitting this job." >&2
   exit 2
 fi
-echo "DeepCell token: present (${#DEEPCELL_ACCESS_TOKEN} characters)"   # length only, never the value
+echo "CellSAM weights: $CELLSAM_WEIGHTS present"
 
 module load conda
 source "$(conda info --base)/etc/profile.d/conda.sh"

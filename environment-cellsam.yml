@@ -2,8 +2,11 @@
 #
 # CellSAM (Marks/Israel et al., Nat Methods 2025, 10.1038/s41592-025-02879-w) is
 # pure PyTorch, so unlike Mesmer it is not stuck on TensorFlow 2.8 and runs on
-# current GPUs. Model weights download from users.deepcell.org, so the same
-# DEEPCELL_ACCESS_TOKEN used for Mesmer is required.
+# current GPUs. The weights are NOT downloaded by this environment: cellSAM still
+# tries users.deepcell.org, which was removed in 10-2026, so they have to be put
+# in ~/.deepcell/models/cellsam_v1.2 by hand from
+# https://huggingface.co/vanvalenlab/cellsam. No DeepCell token is involved any
+# more; see scripts/akoyalib/runs.py (deepcell_weights).
 #
 # CUDA 12.8 wheels so the environment works on every GPU here: L4 (sm_89) as
 # well as the Blackwell cards (B200, RTX PRO 6000).
