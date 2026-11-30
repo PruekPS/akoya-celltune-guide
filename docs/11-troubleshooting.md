@@ -206,31 +206,72 @@ slurm_script: line 232: 476715 Bus error   (core dumped) python scripts/02_segme
 ```
 
 and the job email says `FAILED (exit code 135)`. This is not a Python error: the
-operating system stopped the program because a file it was using stopped being
-readable or writable underneath it. Stage 02 keeps several slide-sized working
-files on disk while it runs, so a brief storage hiccup on the cluster is the
-usual cause. If other slides in the same batch finished, that is almost
-certainly what happened.
+operating system stopped the program. **The cause is known, and it is not a
+random storage hiccup — resubmitting the same slide into the same directory will
+not help.** One slide here crashed three times in a row before the real cause
+was found.
+
+**What is actually happening.** Lustre filesystems such as HiPerGator's `/blue`
+may hand every new file a layout whose first 1 MiB lives on the metadata server
+rather than on a storage target ("Data-on-MDT"). Stage 02 creates its
+slide-sized label arrays through a memory map and writes them block by block,
+and on some Lustre client versions the first such write into that 1 MiB region
+raises SIGBUS. Stage 02 is the only stage that *writes* through a memory map —
+every other stage only reads — which is why nothing else in the pipeline ever
+hits this.
+
+The giveaway is the size of the file it died on. It will be about 8 KiB on disk
+while claiming to be gigabytes:
+
+```bash
+du -h  results/<SAMPLE>/02_segment/nuclei.npy    # 8.0K  <- crashed here
+du -h --apparent-size results/<SAMPLE>/02_segment/nuclei.npy    # 2.5G
+```
 
 **What to do:**
 
-1. **Submit the same slide again**, once. Most of the time it simply works.
-2. **If it fails again at the same point**, suspect the slide file itself —
-   most often a transfer that did not finish. Compare its fingerprint on the
-   cluster with the original:
+1. **Check you are on a version of the pipeline that handles this.** Current
+   `pipeline/run_stage_02.slurm` sets a safe layout on the output directory
+   before anything is written. Its log says so near the top:
    ```bash
-   md5sum /blue/<GROUP>/<USER>/<data-folder>/<your-slide>.qptiff   # on the cluster
-   md5 /path/on/your/laptop/<your-slide>.qptiff                     # on a Mac
+   grep '^layout:' logs/akoya_02_*.out
    ```
-   If they differ, transfer the slide again and rerun stages 00–01 and 02 for
-   it.
-3. **Delete the crash file.** `(core dumped)` leaves a file named `core.…` in
-   the folder you submitted from. It is often several GB, counts against your
-   storage, and nothing needs it:
+   You want a line saying it set a plain layout, or that the directory had no
+   Data-on-MDT component. No `layout:` line at all means your copy predates the
+   fix — update it and resubmit.
+2. **Use a fresh output directory for the slide that crashed.** Setting the
+   layout changes what *new* files inherit; it does not rewrite files that
+   already exist. A `--resume` into the old directory can still pick up a file
+   with the bad layout:
+   ```bash
+   mkdir -p results_retry
+   lfs setstripe -c 1 -S 1M results_retry      # belt and braces; the script does this too
+   # copy the sample's 00_ingest and 01_image_qc across, then submit stage 02 into results_retry
+   ```
+3. **Fix an existing directory by hand** if you would rather not start a new
+   one — but only while it is empty of stage 02 output:
+   ```bash
+   lfs getstripe -d results            # look for "pattern: mdt"
+   lfs setstripe -c 1 -S 1M results    # new files only
+   ```
+4. **The slide file is not the problem.** Earlier advice here suggested
+   checksumming the `.qptiff`; that was wrong. The slide reads back fine, and
+   the same slide completes once the layout is fixed. Don't spend hours
+   re-transferring a 20 GB file over this.
+5. **The crash file.** `(core dumped)` leaves a `core.…` file, often several GB,
+   in the folder you submitted from. If you are reporting the crash to your
+   cluster's support team, keep it until they say otherwise — it is the evidence.
+   Otherwise delete it:
    ```bash
    ls -lh core*
    rm core.<the full name it shows>
    ```
+
+**If the `layout:` line says it was fixed and you still get a bus error,** that
+is new and worth reporting to your cluster's support team. Give them: the node
+(`sacct -j <job> -o NodeList`), its Lustre client version
+(`cat /sys/fs/lustre/version` from inside a job on that node), and the fact that
+an mmap write faults while an ordinary `write()` to the same path does not.
 
 ---
 

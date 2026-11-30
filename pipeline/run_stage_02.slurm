@@ -56,6 +56,7 @@
 #   MERGE_NESTED     1 folds nested CellSAM labels into their neighbour (default: 0 -- see below)
 #   CELLSAM_DEVICE   force cuda/cpu/mps          (default: cuda if a GPU is allocated, else cpu)
 #   RUN_NOTE         text shown in the report header
+#   LUSTRE_STRIPE_COUNT  stripes for the output dir (default: 1 -- see the layout note)
 # Anything after the two positional arguments is passed straight to 02_segment.py,
 # so --resume, --cellsam-bbox-threshold and friends still work.
 #
@@ -96,6 +97,64 @@ if [ ! -d "$CELLSAM_WEIGHTS" ]; then
   exit 2
 fi
 echo "CellSAM weights: $CELLSAM_WEIGHTS present"
+
+# ---------------------------------------------------------------------------
+# LUSTRE LAYOUT FOR THE OUTPUT DIRECTORY. This prevents a bus error. It is not
+# a performance tweak, and removing it will bring the crash back.
+#
+# On a Lustre filesystem such as HiPerGator's /blue, new files may be given a
+# Progressive File Layout whose first component is Data-on-MDT: bytes 0-1 MiB
+# live on the metadata server rather than on a storage target. Stage 02 creates
+# its slide-sized label arrays with numpy.lib.format.open_memmap(mode="w+"),
+# that is by faulting pages of a memory map, and on some Lustre client versions
+# an mmap write into that first component raises SIGBUS. The job dies with exit
+# code 135 and leaves the .npy file at 8 KiB allocated on a slide that needs
+# gigabytes.
+#
+# This was isolated by writing the same array four ways on one node: the whole
+# array crashed; starting past the 1 MiB mark survived; writing only the rows
+# inside the first 1 MiB crashed; and the whole array into a directory given a
+# plain layout survived. An ordinary write() of the same data to the same path
+# always worked, which is why no other stage sees this -- stage 02 is the only
+# one that WRITES through a memory map; everything else only reads.
+#
+# `lfs setstripe` on a DIRECTORY sets the default layout its new files inherit,
+# so this runs before 02_segment.py creates anything, and subdirectories
+# inherit it too. It does NOT rewrite files that already exist, so a slide that
+# already crashed wants a FRESH output directory rather than a --resume.
+#
+# Writing to node-local disk instead would also avoid it, but that breaks both
+# --resume and pipeline/run_stage_02_split.sh, which need CellSAM's working file
+# and its progress record on shared storage. Fixing the layout keeps everything
+# where it was.
+#
+# Nothing happens off Lustre (`lfs` missing, or a non-Lustre path), and nothing
+# happens if the default layout has no Data-on-MDT component -- a layout you
+# chose deliberately is left alone.
+#
+# The trade-off: a default layout may stripe widely beyond a few GiB, and a flat
+# stripe count of 1 gives that up, so a file larger than that is written through
+# a single storage target. Nothing stage 02 writes is big enough for this to
+# matter in practice, and 1 is the setting the fix was proved with; a striped
+# variant has NOT been tested against the crash. Set LUSTRE_STRIPE_COUNT to try
+# one, and re-check for bus errors if you do.
+mkdir -p "$OUT"
+if command -v lfs >/dev/null 2>&1 && lfs getstripe -d "$OUT" >/dev/null 2>&1; then
+  if lfs getstripe -d "$OUT" 2>/dev/null | grep -qE 'pattern:[[:space:]]+mdt'; then
+    if lfs setstripe -c "${LUSTRE_STRIPE_COUNT:-1}" -S 1M "$OUT"; then
+      echo "layout: $OUT had a Data-on-MDT component; set a plain layout" \
+           "(stripe count ${LUSTRE_STRIPE_COUNT:-1}, 1 MiB stripes) to avoid SIGBUS on mmap writes"
+    else
+      echo "WARNING: $OUT has a Data-on-MDT component and lfs setstripe failed." >&2
+      echo "         Stage 02's mmap writes may die with a bus error (exit 135)." >&2
+      echo "         Run this yourself on an EMPTY output directory and resubmit:" >&2
+      echo "           lfs setstripe -c 1 -S 1M $OUT" >&2
+    fi
+  else
+    echo "layout: $OUT has no Data-on-MDT component; left as it is"
+  fi
+fi
+# ---------------------------------------------------------------------------
 
 module load conda
 source "$(conda info --base)/etc/profile.d/conda.sh"
