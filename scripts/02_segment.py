@@ -63,6 +63,8 @@ Outputs (<out>/<sample>/02_segment/):
 import os
 import json
 import pathlib
+import shutil
+import subprocess
 import sys
 import time
 
@@ -725,6 +727,104 @@ def roi_panel(handle, nuc_idx, nuc_range, mem, label_sets, rois, roi_px, titles)
     return fig
 
 
+# -- Lustre layout ------------------------------------------------------------------------------
+
+LUSTRE_STRIPE_COUNT = os.environ.get("LUSTRE_STRIPE_COUNT", "1")
+
+
+def _lfs_layout(path):
+    """What `lfs getstripe` reports: a file's layout, or a directory's default for new files.
+
+    None means "not on Lustre, nothing to do here": either `lfs` is not installed, or the path is
+    not on a Lustre mount, where getstripe exits non-zero with "Inappropriate ioctl for device".
+    """
+    if shutil.which("lfs") is None:
+        return None
+    path = pathlib.Path(path)
+    cmd = ["lfs", "getstripe"] + (["-d"] if path.is_dir() else []) + [str(path)]
+    try:
+        r = subprocess.run(cmd, capture_output=True, text=True)
+    except OSError:
+        return None
+    return r.stdout if r.returncode == 0 else None
+
+
+def _has_mdt_component(layout):
+    """True if the layout puts the file's first bytes on the metadata server (Data-on-MDT)."""
+    if not layout:
+        return False
+    return any("pattern:" in line and "mdt" in line for line in layout.splitlines())
+
+
+def ensure_plain_layout(out_dir, resuming=False):
+    """Give this slide's stage-02 directory a layout that memory-mapped writes survive.
+
+    Why here, and not only in pipeline/run_stage_02.slurm: `lfs setstripe` on a directory sets the
+    default layout its NEW files and subdirectories inherit, and a directory takes that default
+    when it is CREATED. By the time stage 02 runs, stages 00-01 have already created
+    `<out>/<slide>/`, so setting the layout on `<out>` alone is too late -- the slide directory,
+    and the `02_segment/` made inside it, keep the filesystem's Data-on-MDT default, and the label
+    array is created on the MDT component anyway. The wrapper still logs that it set a layout, so
+    the job looks fixed while nothing that matters was changed.
+
+    Doing it right after stage_dir() also covers every other way this script is started, not just
+    the single wrapper that had the fix.
+
+    The crash is not deterministic: jobs have been seen writing these arrays on a Data-on-MDT
+    layout without crashing. A run that finished therefore proves nothing about the layout, which
+    is why this logs the layout the directory actually ended up with rather than only what it tried
+    to do. Check the layout, never the exit code.
+
+    Nothing happens off Lustre, and nothing happens to a layout with no Data-on-MDT component: one
+    you chose deliberately is left alone.
+
+    Files that already exist are NOT touched. A file's layout is fixed when it is created, and
+    numpy's open_memmap(mode="w+") truncates an existing file rather than making a new one, so a
+    leftover .npy keeps its old layout however the directory is set now. Those are reported, never
+    deleted -- deleting a part-finished CellSAM file would throw away hours of GPU time.
+    """
+    out_dir = pathlib.Path(out_dir)
+    layout = _lfs_layout(out_dir)
+    if layout is None:
+        return                                   # not Lustre: nothing to do, and not an error
+    if not _has_mdt_component(layout):
+        print(f"layout: {out_dir} has no Data-on-MDT component; left as it is")
+    else:
+        try:
+            r = subprocess.run(["lfs", "setstripe", "-c", LUSTRE_STRIPE_COUNT, "-S", "1M", str(out_dir)],
+                               capture_output=True, text=True)
+        except OSError as e:
+            r = None
+            print(f"WARNING: could not run lfs setstripe on {out_dir}: {e}", file=sys.stderr)
+        if r is not None and r.returncode == 0:
+            print(f"layout: {out_dir} had a Data-on-MDT component; set a plain layout "
+                  f"(stripe count {LUSTRE_STRIPE_COUNT}, 1 MiB stripes) to avoid SIGBUS on mmap writes")
+        elif r is not None:
+            print(f"WARNING: lfs setstripe failed on {out_dir}: {r.stderr.strip()}", file=sys.stderr)
+
+        if _has_mdt_component(_lfs_layout(out_dir)):
+            print(f"WARNING: {out_dir} STILL has a Data-on-MDT component. Stage 02's mmap writes "
+                  f"may die with a bus error (exit 135). Run this yourself on an empty directory "
+                  f"and resubmit:\n           lfs setstripe -c 1 -S 1M {out_dir}", file=sys.stderr)
+
+    stale = [f for f in sorted(out_dir.glob("*.npy")) if _has_mdt_component(_lfs_layout(f))]
+    if stale:
+        names = ", ".join(f.name for f in stale)
+        print(f"WARNING: these existing files were created under a Data-on-MDT layout and keep it, "
+              f"whatever this directory now says: {names}", file=sys.stderr)
+        if resuming:
+            print("         You are resuming, so they are being KEPT on purpose. A resumed write "
+                  "into one of them can still hit the bus error. If it does, re-run this slide "
+                  "into a fresh output directory; do NOT delete cells_cellsam*.npy or "
+                  "progress.json to work around it -- that is the CellSAM progress you are "
+                  "resuming from.", file=sys.stderr)
+        else:
+            print("         This is not a --resume run, so they will be truncated and rewritten "
+                  "in place, keeping the bad layout. Delete them first and re-run this slide if "
+                  "you hit a bus error:\n"
+                  f"           rm {out_dir}/*.npy", file=sys.stderr)
+
+
 # -- main per sample ----------------------------------------------------------------------------
 
 def segment_sample(row, args):
@@ -738,6 +838,7 @@ def segment_sample(row, args):
     masks = np.load(base / "01_image_qc" / "analysis_mask.npz")
     mask_w, f, regions_w = masks["mask"], float(masks["downsample"]), masks["regions"]
     out_dir = runs.stage_dir(args.out, sid, STAGE)
+    ensure_plain_layout(out_dir, resuming=bool(getattr(args, "resume", False)))
     handle = imageio.ImageHandle(ingest["image"], channel_names_file=ingest["channel_names_file"] or None,
                                  pixel_size_um=ingest["pixel_size_um"])
     px = ingest["pixel_size_um"]

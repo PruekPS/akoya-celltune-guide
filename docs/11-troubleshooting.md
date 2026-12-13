@@ -228,32 +228,73 @@ du -h  results/<SAMPLE>/02_segment/nuclei.npy    # 8.0K  <- crashed here
 du -h --apparent-size results/<SAMPLE>/02_segment/nuclei.npy    # 2.5G
 ```
 
+**Why a `layout:` line in the log is not proof.** Earlier advice here said to
+grep the log for `layout:` and treat a line saying "set a plain layout" as the
+all-clear. That was wrong, and it is worth understanding why, because the log
+looked reassuring while nothing that mattered had changed.
+
+A Lustre directory takes its default layout **when it is created**. By the time
+stage 02 runs, stages 00 and 01 have already created `<out>/<SAMPLE>/`, so
+setting the layout on `<out>` is too late: the slide directory, and the
+`02_segment/` created inside it, still carry the filesystem's Data-on-MDT
+default. The wrapper printed a cheerful `layout:` line about `<out>` and the
+label array was created on the MDT component regardless. A slide only escaped
+this if its output directory was brand new.
+
+So the line to look for must name the **slide's own stage 02 directory**:
+
+```bash
+grep '^layout:' logs/akoya_02_*.out
+```
+
+```
+layout: results had a Data-on-MDT component; set a plain layout ...              <- not enough
+layout: results/<SAMPLE>/02_segment had a Data-on-MDT component; set a plain ... <- this is the one
+```
+
+If you only ever see the first kind, your copy predates the fix in
+`scripts/02_segment.py` — update it and resubmit.
+
+**And a job that finished is not proof either.** The crash is not deterministic:
+jobs have been seen writing these arrays on a Data-on-MDT layout without dying.
+A green exit code says nothing about the layout. **Check the layout itself:**
+
+```bash
+lfs getstripe -d results/<SAMPLE>/02_segment     # every "pattern:" must say raid0
+lfs getstripe    results/<SAMPLE>/02_segment/*.npy
+```
+
+Any `pattern: mdt` means the files are still exposed, whatever the log or the
+exit code said. The first array written is `nuclei_raw.npy`, and it is deleted
+part-way through the run, so catching it means looking while the job is running.
+
 **What to do:**
 
-1. **Check you are on a version of the pipeline that handles this.** Current
-   `pipeline/run_stage_02.slurm` sets a safe layout on the output directory
-   before anything is written. Its log says so near the top:
-   ```bash
-   grep '^layout:' logs/akoya_02_*.out
-   ```
-   You want a line saying it set a plain layout, or that the directory had no
-   Data-on-MDT component. No `layout:` line at all means your copy predates the
-   fix — update it and resubmit.
-2. **Use a fresh output directory for the slide that crashed.** Setting the
-   layout changes what *new* files inherit; it does not rewrite files that
-   already exist. A `--resume` into the old directory can still pick up a file
-   with the bad layout:
+1. **Update the pipeline.** The fix belongs in `scripts/02_segment.py`, which
+   sets the layout on each slide's `02_segment` directory immediately after
+   creating it. Fixing only the wrapper leaves every slide that followed the
+   documented order exposed, and leaves the log looking fine.
+2. **Use a fresh output directory for the slide that crashed.** Setting a
+   layout changes what *new* files inherit; it never rewrites files that already
+   exist. A `--resume` into the old directory can still pick up a file carrying
+   the bad layout:
    ```bash
    mkdir -p results_retry
-   lfs setstripe -c 1 -S 1M results_retry      # belt and braces; the script does this too
-   # copy the sample's 00_ingest and 01_image_qc across, then submit stage 02 into results_retry
+   lfs setstripe -c 1 -S 1M results_retry     # belt and braces; the script does this too
    ```
-3. **Fix an existing directory by hand** if you would rather not start a new
-   one — but only while it is empty of stage 02 output:
+3. **Fixing a directory by hand** reaches only what is created afterwards, so
+   set it on the directory the arrays are actually written into, not just the
+   top of the tree:
    ```bash
-   lfs getstripe -d results            # look for "pattern: mdt"
-   lfs setstripe -c 1 -S 1M results    # new files only
+   lfs getstripe -d results/<SAMPLE>          # look for "pattern: mdt"
+   mkdir -p results/<SAMPLE>/02_segment       # setstripe needs it to exist
+   lfs setstripe -c 1 -S 1M results/<SAMPLE>/02_segment
    ```
+   Existing `.npy` files keep their own layout regardless. The pipeline reports
+   any it finds and never deletes them — a part-finished `cells_cellsam*.npy`
+   and its `progress.json` are the CellSAM work you would be resuming from, so
+   do not delete those to work around a layout problem. Re-run the slide into a
+   fresh directory instead.
 4. **The slide file is not the problem.** Earlier advice here suggested
    checksumming the `.qptiff`; that was wrong. The slide reads back fine, and
    the same slide completes once the layout is fixed. Don't spend hours
@@ -267,8 +308,8 @@ du -h --apparent-size results/<SAMPLE>/02_segment/nuclei.npy    # 2.5G
    rm core.<the full name it shows>
    ```
 
-**If the `layout:` line says it was fixed and you still get a bus error,** that
-is new and worth reporting to your cluster's support team. Give them: the node
+**If the layout really is plain on the directory and on the files, and you
+still get a bus error,** that is new and worth reporting to your cluster's support team. Give them: the node
 (`sacct -j <job> -o NodeList`), its Lustre client version
 (`cat /sys/fs/lustre/version` from inside a job on that node), and the fact that
 an mmap write faults while an ordinary `write()` to the same path does not.
