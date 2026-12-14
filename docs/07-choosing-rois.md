@@ -20,6 +20,7 @@ tissue region, whether it passed QC).
 # 1. propose — look at this before you commit to anything
 pipeline/sbatch_mail.sh --account=<GROUP> --qos=<GROUP> \
     pipeline/run_make_rois.slurm propose results <your-sample-id>
+#   to pick the number of ROIs yourself, add this to the end:  --n-rois 30
 
 # 2. crop — only after you've looked at step 1's output
 pipeline/sbatch_mail.sh --account=<GROUP> --qos=<GROUP> \
@@ -58,7 +59,7 @@ draws a stratified sample from what is left:
 | Rule | Default | Why |
 |---|---|---|
 | Eligibility | ≥60% occupied, ≥300 cells | rejects empty glass and folds |
-| How many | enough to reach `--target-cells` (30,000) | roughly 13 ROIs at 2,300 cells each |
+| How many | enough to reach `--target-cells` (30,000) | roughly 13 ROIs at 2,300 cells each; [set your own number](#choosing-how-many-rois) with `--n-rois` |
 | Strata | one per H&E region, plus `interface` where two regions mix | rare tissue contexts are where a classifier is weakest |
 | Allocation | equal across strata | a context covering 5% of the slide still gets its share |
 | Validation | 20% of ROIs per stratum, held out | never trained on — your honest test set |
@@ -66,6 +67,41 @@ draws a stratified sample from what is left:
 
 Without H&E regions, everything is one stratum — drop `--regions`,
 `--priority` and `--focus` entirely and the rest still works.
+
+### Choosing how many ROIs
+
+By default you do not set a number: `propose` adds ROIs until they hold about
+30,000 cells. To set the number yourself, add `--n-rois` and the number you
+want to the end of the command. There is no script to edit.
+
+```bash
+pipeline/sbatch_mail.sh --account=<GROUP> --qos=<GROUP> \
+    pipeline/run_make_rois.slurm propose results <your-sample-id> --n-rois 30
+```
+
+The same number for every slide in your samples sheet (each slide needs stage
+02 finished first):
+
+```bash
+for s in $(cut -d, -f1 samples/my_slide.csv | tail -n +2); do
+  pipeline/sbatch_mail.sh --account=<GROUP> --qos=<GROUP> \
+      pipeline/run_make_rois.slurm propose results $s --n-rois 30
+done
+```
+
+- **The number is per slide**, and includes the validation ROIs: 30 gives 24
+  for training and 6 for validation when there are no H&E regions.
+- **Only the number changes.** The other rules in the table above still apply.
+  If fewer tiles pass them than you asked for, you get all that pass, and the
+  log prints a `WARNING`.
+- **Use `--n-rois` or `--target-cells`, not both** — the script stops if it
+  gets both.
+- **Decide before you crop.** Running `propose` again replaces that slide's
+  `.csv` and `.geojson`, and renumbers the ROIs: `_R05` may be a different box
+  from before. Look at the new GeoJSON, not an old copy. If you had already
+  cropped the slide, crop it again and see "Re-cropping a slide" below.
+
+### Check the proposal
 
 Example output, on a real whole-slide run:
 
@@ -261,6 +297,7 @@ cells, not cut through them.
 |---|---|---|
 | `--roi-um` | 500 | ROI side length, in µm |
 | `--target-cells` | 30000 | cells to pool across all chosen ROIs |
+| `--n-rois` | *(none)* | exact number of ROIs per slide, instead of `--target-cells` |
 | `--regions` | *(none)* | H&E regions GeoJSON, already warped onto the slide's pixels (registration, e.g. with VALIS, is not covered in this guide) |
 | `--focus` | *(none)* | which region class defines the `interface` stratum, e.g. `Tumor` |
 | `--exclude` | *(none)* | GeoJSON of folds/bubbles/torn edges to avoid |
