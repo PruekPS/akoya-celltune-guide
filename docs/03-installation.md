@@ -54,8 +54,19 @@ conda activate akoya-cellsam
 Your prompt gains `(akoya-cellsam)`. Check the key pieces are there:
 
 ```bash
-python -c "import torch, tifffile, stardist; print('ok', torch.__version__)"
+export LD_LIBRARY_PATH="$CONDA_PREFIX/lib:$LD_LIBRARY_PATH"
+python -c "import numpy, tensorflow, stardist, torch, cellSAM, imagecodecs; print('READY: numpy', numpy.__version__, '| tensorflow', tensorflow.__version__, '| torch', torch.__version__)" 2>/dev/null
 ```
+
+After up to a minute you want one line starting with `READY`, with NumPy **1.26**
+and TensorFlow **2.15**. The `export` line makes Python use the environment's own
+system libraries instead of the cluster's older ones; without it this check can
+fail with a `CXXABI` error (page 11). The job scripts set it themselves, so you
+only need it when you run Python by hand. If nothing prints, run the command
+again without `2>/dev/null` to see the error.
+
+**Do not upgrade NumPy**, even if `pip` says `imagecodecs` wants NumPy 2. That
+message is harmless here and upgrading breaks TensorFlow — page 11 explains.
 
 ---
 
@@ -83,39 +94,6 @@ now live on Hugging Face, and no DeepCell token is involved any more.
 or a chat window. A read token cannot change anything in your account, but it
 identifies you.
 
-Store it in a file only you can read. Run this, then **paste the token, press
-Return, and press `Ctrl`+`D`**:
-
-```bash
-mkdir -p ~/.config && (umask 177; cat > ~/.config/hf_token)
-```
-
-`umask 177` makes the file readable only by you from the moment it is created,
-so there is no `chmod` step and no moment when the file is world-readable. The
-token does **not** go into your shell history this way, but it *is* visible on
-screen while you paste it — run `clear` afterwards if anyone can see your
-terminal.
-
-On your own Mac, if the token is still on the clipboard from the Hugging Face
-page, this avoids showing it at all:
-
-```bash
-mkdir -p ~/.config && (umask 177; pbpaste | tr -d '[:space:]' > ~/.config/hf_token)
-```
-
-Check it without revealing it:
-
-```bash
-ls -l ~/.config/hf_token
-```
-
-The mode should read `-rw-------` and the size should be roughly 40 bytes. Then
-load it into this shell for the download below:
-
-```bash
-export HF_TOKEN=$(cat ~/.config/hf_token)
-```
-
 The weights are for **non-commercial academic use** (a modified Apache 2
 licence). That is the Van Valen lab's condition, not ours.
 
@@ -128,11 +106,36 @@ a batch job, and expect a few minutes.
 mkdir -p ~/.deepcell/models
 ```
 
-Then, with your Hugging Face token in `HF_TOKEN`:
+Give the shell your token. Run this line **on its own**, then paste the token and
+press Return. Nothing appears while you paste; that is deliberate.
 
 ```bash
-curl -L -H "Authorization: Bearer $HF_TOKEN" -o ~/.deepcell/models/cellsam-models_v1.2.tar.gz https://huggingface.co/vanvalenlab/cellsam/resolve/main/cellsam-models_v1.2.tar.gz
+printf 'Paste your token, then press Return: '; read -rs T; echo
 ```
+
+Now download:
+
+```bash
+printf 'Authorization: Bearer %s\n' "$T" | curl -fL -H @- -o ~/.deepcell/models/cellsam-models_v1.2.tar.gz https://huggingface.co/vanvalenlab/cellsam/resolve/main/cellsam-models_v1.2.tar.gz
+```
+
+Then make the shell forget the token:
+
+```bash
+unset T
+```
+
+The token is never written to a file or to your shell history. It is also passed
+to `curl` through a pipe rather than on the command line, because on a shared
+login node other users can see the command lines of running programs.
+
+If you followed an earlier version of this page, you may still have the token saved
+in a file. It is no longer needed: `rm ~/.config/hf_token`.
+
+| If `curl` says | Then |
+|---|---|
+| `error: 401` | the token is wrong or incomplete — run the `read` line again |
+| `error: 403` | the licence is not accepted yet — do item 2 in 3a, then retry |
 
 Check you got the real file before unpacking it:
 
@@ -141,8 +144,8 @@ md5sum ~/.deepcell/models/cellsam-models_v1.2.tar.gz
 ```
 
 It must print **`f41e6899c49fc8ce12f77a8d25594604`**. Anything else means the
-download was truncated or you saved an HTML error page instead — delete it and
-try again. (On macOS the command is `md5 -q` instead of `md5sum`.)
+download was cut short — delete it and try again. (On macOS the command is
+`md5 -q` instead of `md5sum`.)
 
 Now unpack it in place:
 
@@ -163,9 +166,17 @@ Once it exists, **CellSAM never touches the network again** — it loads straigh
 from this directory. That is also why a machine set up before October 2026 kept
 working after the portal went away.
 
-If you prefer the Python route, `pip install huggingface_hub` and then
-`huggingface-cli download vanvalenlab/cellsam cellsam-models_v1.2.tar.gz --local-dir ~/.deepcell/models`
-fetches the same file; you still have to `tar -xzf` it yourself.
+If you prefer Hugging Face's own tool, the environment already includes it. It is
+called `hf`; the older name, `huggingface-cli`, is no longer included:
+
+```bash
+hf auth login
+hf download vanvalenlab/cellsam cellsam-models_v1.2.tar.gz --local-dir ~/.deepcell/models
+```
+
+It fetches the same file, and you still have to `tar -xzf` it yourself. Unlike
+the `curl` route, `hf auth login` saves your token in your home folder;
+`hf auth logout` removes it.
 
 ---
 

@@ -1,4 +1,4 @@
-# CellSAM environment for stage 02 (the default whole-cell method). BUILT, NEVER RUN.
+# CellSAM environment for stage 02 (the default whole-cell method).
 #
 # CellSAM (Marks/Israel et al., Nat Methods 2025, 10.1038/s41592-025-02879-w) is
 # pure PyTorch, so unlike Mesmer it is not stuck on TensorFlow 2.8 and runs on
@@ -16,13 +16,15 @@
 # csbdeep expects. TF and Torch coexist here but TF stays on CPU (the GPU is
 # for CellSAM), which is set in the job script.
 #
-# Build on a compute node, never the login node:
-#   sbatch --account=<ACCOUNT> --qos=<QOS> pipeline/setup_cellsam_env.slurm
+# To build it, follow docs/03-installation.md, step 2. If your cluster does not
+# allow long installs on the login node, that page shows how to do it in an
+# interactive job.
 #
-# It also builds on an Apple Silicon Mac (torch uses the Metal backend, MPS),
-# which is currently the only GPU available to this project: as of 2026-09-11
-# the <GROUP> QoS has gres/gpu=0, so every GPU job on HiPerGator is rejected
-# with QOSGrpGRES, whatever the request syntax.
+# pip may report that imagecodecs wants numpy>=2.0. That is expected and harmless:
+# TF 2.15 needs numpy < 2, and imagecodecs reads these slides correctly with 1.26.
+# Do not upgrade numpy. See docs/11-troubleshooting.md.
+#
+# It also builds on an Apple Silicon Mac (torch uses the Metal backend, MPS).
 #
 # On macOS, two runtimes both ship libomp and torch aborts on import unless:
 #   export KMP_DUPLICATE_LIB_OK=TRUE

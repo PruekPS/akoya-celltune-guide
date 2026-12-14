@@ -76,6 +76,52 @@ cluster's base Python. Two different mistakes look the same:
 
 ---
 
+## `imagecodecs` requires `numpy>=2.0`, but you have `numpy 1.26.4`
+
+`pip` or `pip check` may print this. **It is harmless, and you should not act on
+it.** TensorFlow 2.15, which StarDist needs, only works with NumPy **below** 2, so
+the environment holds NumPy at 1.26 on purpose. `imagecodecs` asks for a newer one
+but reads these slides correctly with 1.26; whole slides have been segmented with
+exactly this combination.
+
+**Do not upgrade NumPy to make the message go away** — that breaks TensorFlow, and
+StarDist with it. If you already did, rebuild the environment (page 3, step 2)
+rather than trying to undo it one package at a time.
+
+---
+
+## `CXXABI_...` or `GLIBCXX_...` `not found (required by ...)`
+
+Python picked up the cluster's older system library instead of the environment's.
+The job scripts handle this; you only meet it when you run Python by hand. With
+the environment active:
+
+```bash
+export LD_LIBRARY_PATH="$CONDA_PREFIX/lib:$LD_LIBRARY_PATH"
+```
+
+Then run your command again. It lasts until you log out.
+
+---
+
+## Job waiting with `QOSGrpCpuLimit` or `QOSGrpMemLimit`
+
+```bash
+squeue -u $USER
+```
+
+A job in state `PD` with either of these in the last column is **waiting, not
+failing**. Your group shares one allowance of CPUs and memory, and jobs already
+running — yours or a labmate's — are using it. The job starts by itself when they
+finish.
+
+Do not cancel it and do not submit it again: a second copy repeats the work and
+waits behind the first. `QOSGrpGRES` is the same thing for GPUs, with one
+difference: if your group has no GPU allowance at all, the job never starts. Page
+10 covers picking a partition and account.
+
+---
+
 ## Job dies in the first ten seconds
 
 Almost always a path. The pre-flight check prints exactly which:
@@ -114,8 +160,8 @@ If that directory is absent or has no `cellsam_general.pt` in it, re-do page 3,
 step 3. The directory name has to be exactly `cellsam_v1.2` — that is what
 CellSAM looks for.
 
-If the download produced a small file, you probably saved an error page rather
-than the archive. Confirm the md5 is `f41e6899c49fc8ce12f77a8d25594604` before
+If the download produced a small file, it is an error page or a partial download
+rather than the archive. Confirm the md5 is `f41e6899c49fc8ce12f77a8d25594604` before
 unpacking.
 
 ---
