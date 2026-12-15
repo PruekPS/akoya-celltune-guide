@@ -161,11 +161,27 @@ def run_nuclei(handle, nuc_idx, lo, hi, work_dir, args):
     _, H, W = handle.level_shape(0)
     model = StarDist2D.from_pretrained(args.stardist_model)
     scale = None if abs(args.pixel_um / args.stardist_target_um - 1) < 0.05 else args.pixel_um / args.stardist_target_um
-    out = np.lib.format.open_memmap(work_dir / "nuclei_raw.npy", mode="w+", dtype=np.int32, shape=(H, W))
-    model.predict_instances_big(LazyNormalized(handle, nuc_idx, lo, hi), axes="YX", block_size=BLOCK,
-                                min_overlap=128, context=96, labels_out=out, show_progress=False,
-                                prob_thresh=args.prob_thresh, nms_thresh=args.nms_thresh, scale=scale)
-    return out, scale
+    # StarDist reads the slide in BLOCK-sized squares that overlap by `min_overlap` px, and it
+    # requires every object it finds to be smaller than that overlap; one larger object stops the
+    # whole run ("violates the assumption of being smaller than 'min_overlap'"). 128 px (~65 um)
+    # is far above a real nucleus, but a clump or artifact can exceed it -- one slide stopped on an
+    # object of 182 x 99 px. Retry with a wider overlap only when that happens, so slides that
+    # passed at 128 keep exactly the same blocks and results. StarDist needs
+    # min_overlap + 2 * context < BLOCK, hence the largest step is 768.
+    for min_overlap in (128, 384, 768):
+        out = np.lib.format.open_memmap(work_dir / "nuclei_raw.npy", mode="w+", dtype=np.int32, shape=(H, W))
+        try:
+            model.predict_instances_big(LazyNormalized(handle, nuc_idx, lo, hi), axes="YX", block_size=BLOCK,
+                                        min_overlap=min_overlap, context=96, labels_out=out, show_progress=False,
+                                        prob_thresh=args.prob_thresh, nms_thresh=args.nms_thresh, scale=scale)
+        except RuntimeError as e:
+            if "min_overlap" not in str(e) or min_overlap == 768:
+                raise
+            print(f"StarDist: {e}\n  -> retrying the nuclei step with a wider block overlap", flush=True)
+            del out
+            continue
+        args.stardist_min_overlap = min_overlap
+        return out, scale
 
 
 def filter_relabel(labels, keep_ids, H, W, path):
@@ -1382,7 +1398,7 @@ def segment_sample(row, args):
 
     seg = {"sample_id": sid, "methods_run": ["nuclei"] + list(results), "methods_skipped": skipped,
            "n_nuclei": n_nuc, "n_nuclei_raw": n_raw, "stardist_model": args.stardist_model,
-           "stardist_scale": scale, "expand_um": args.expand_um, "max_grow_um": args.max_grow_um,
+           "stardist_scale": scale, "stardist_min_overlap": getattr(args, "stardist_min_overlap", 128), "expand_um": args.expand_um, "max_grow_um": args.max_grow_um,
            "membrane_channels": [channels.loc[c, "marker"] for c, _, _ in mem],
            "nuclear_range": nuc_range, "timings_s": timings, "reference": ref_summary}
     runs.write_json(out_dir / "segment.json", seg)
